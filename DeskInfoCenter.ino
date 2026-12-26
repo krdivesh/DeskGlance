@@ -22,9 +22,10 @@ constexpr int kTouchCsPin = 33;
 constexpr int kScreenWidth = 320;
 constexpr int kScreenHeight = 240;
 constexpr int kNavTop = 202;
-constexpr uint16_t kColorBackground = 0x10A2;
-constexpr uint16_t kColorSurface = 0x2124;
-constexpr uint32_t kWeatherRefreshMs = 15UL * 60UL * 1000UL;
+constexpr uint16_t kColorBackground = TFT_BLACK;
+constexpr uint16_t kColorSurface = 0x1082;
+constexpr uint16_t kColorHeader = 0x0841;
+constexpr uint32_t kWeatherRefreshMs = 60UL * 60UL * 1000UL;
 
 enum class Page : uint8_t {
   Home,
@@ -70,17 +71,17 @@ bool locationConfigured() {
 }
 
 void drawHeader() {
-  tft.fillRect(0, 0, kScreenWidth, 32, TFT_NAVY);
-  tft.setTextColor(TFT_WHITE, TFT_NAVY);
+  tft.fillRect(0, 0, kScreenWidth, 32, kColorHeader);
+  tft.setTextColor(TFT_WHITE, kColorHeader);
   tft.drawString("Desk Info", 8, 8, 2);
 
   char status[40];
   if (WiFi.status() == WL_CONNECTED) {
     snprintf(status, sizeof(status), "WiFi %ddBm", WiFi.RSSI());
-    tft.setTextColor(TFT_GREEN, TFT_NAVY);
+    tft.setTextColor(TFT_GREEN, kColorHeader);
   } else {
     snprintf(status, sizeof(status), "%s", wifiConfigured() ? "Connecting" : "Set WiFi");
-    tft.setTextColor(TFT_YELLOW, TFT_NAVY);
+    tft.setTextColor(TFT_YELLOW, kColorHeader);
   }
   tft.drawRightString(status, 312, 9, 2);
   tft.drawFastHLine(0, 31, kScreenWidth, TFT_DARKCYAN);
