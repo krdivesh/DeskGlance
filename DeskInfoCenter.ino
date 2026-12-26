@@ -22,6 +22,8 @@ constexpr int kTouchCsPin = 33;
 constexpr int kScreenWidth = 320;
 constexpr int kScreenHeight = 240;
 constexpr int kNavTop = 202;
+constexpr uint16_t kColorBackground = 0x10A2;
+constexpr uint16_t kColorSurface = 0x2124;
 constexpr uint32_t kWeatherRefreshMs = 15UL * 60UL * 1000UL;
 
 enum class Page : uint8_t {
@@ -94,7 +96,7 @@ void drawNavigation() {
   constexpr int widths[] = {106, 107, 107};
 
   int x = 0;
-  tft.fillRect(0, kNavTop, kScreenWidth, kScreenHeight - kNavTop, TFT_DARKGREY);
+  tft.fillRect(0, kNavTop, kScreenWidth, kScreenHeight - kNavTop, kColorSurface);
   for (int i = 0; i < 3; ++i) {
     tft.fillRect(x + 2, kNavTop + 3, widths[i] - 4, 32, colors[i]);
     tft.setTextColor(colors[i] == TFT_CYAN ? TFT_BLACK : TFT_WHITE, colors[i]);
@@ -112,10 +114,10 @@ void drawHomeClock() {
     strftime(dateText, sizeof(dateText), "%a, %d %b %Y", &localTime);
   }
 
-  tft.fillRect(10, 56, 300, 76, TFT_BLACK);
-  tft.setTextColor(TFT_WHITE, TFT_BLACK);
+  tft.fillRoundRect(10, 52, 300, 82, kColorSurface, 8);
+  tft.setTextColor(TFT_WHITE, kColorSurface);
   tft.drawCentreString(timeText, kScreenWidth / 2, 60, 6);
-  tft.setTextColor(TFT_LIGHTGREY, TFT_BLACK);
+  tft.setTextColor(TFT_LIGHTGREY, kColorSurface);
   tft.drawCentreString(dateText, kScreenWidth / 2, 115, 2);
 }
 
@@ -134,15 +136,15 @@ const char* weatherDescription(int code) {
 }
 
 void drawHomeWeather() {
-  tft.fillRect(12, 137, 296, 54, TFT_BLACK);
-  tft.setTextColor(TFT_CYAN, TFT_BLACK);
+  tft.fillRoundRect(12, 137, 296, 54, kColorSurface, 8);
+  tft.setTextColor(TFT_CYAN, kColorSurface);
   if (weather.valid) {
     char temperature[20];
     snprintf(temperature, sizeof(temperature), "%.1f C", weather.temperature);
     tft.drawString(temperature, 28, 145, 4);
-    tft.setTextColor(TFT_WHITE, TFT_BLACK);
+    tft.setTextColor(TFT_WHITE, kColorSurface);
     tft.drawString(weatherDescription(weather.code), 175, 147, 2);
-    tft.setTextColor(TFT_LIGHTGREY, TFT_BLACK);
+    tft.setTextColor(TFT_LIGHTGREY, kColorSurface);
     tft.drawString(WEATHER_LOCATION, 175, 170, 1);
   } else if (!locationConfigured()) {
     tft.drawCentreString("Set location in wifi_config.h", 160, 151, 2);
@@ -152,12 +154,12 @@ void drawHomeWeather() {
 }
 
 void drawWeatherPage() {
-  tft.fillRect(0, 32, kScreenWidth, kNavTop - 32, TFT_BLACK);
-  tft.setTextColor(TFT_CYAN, TFT_BLACK);
+  tft.fillRect(0, 32, kScreenWidth, kNavTop - 32, kColorBackground);
+  tft.setTextColor(TFT_CYAN, kColorBackground);
   tft.drawCentreString(WEATHER_LOCATION, 160, 40, 2);
 
   if (!locationConfigured()) {
-    tft.setTextColor(TFT_YELLOW, TFT_BLACK);
+    tft.setTextColor(TFT_YELLOW, kColorBackground);
     tft.drawCentreString("Set latitude and longitude", 160, 92, 2);
     tft.drawCentreString("in wifi_config.h", 160, 117, 2);
     drawNavigation();
@@ -165,26 +167,26 @@ void drawWeatherPage() {
   }
 
   if (!weather.valid) {
-    tft.setTextColor(TFT_YELLOW, TFT_BLACK);
+    tft.setTextColor(TFT_YELLOW, kColorBackground);
     tft.drawCentreString(weather.error, 160, 91, 2);
-    tft.setTextColor(TFT_LIGHTGREY, TFT_BLACK);
+    tft.setTextColor(TFT_LIGHTGREY, kColorBackground);
     tft.drawCentreString("Open SETUP to retry", 160, 120, 2);
   } else {
     char value[32];
-    tft.setTextColor(TFT_WHITE, TFT_BLACK);
+    tft.setTextColor(TFT_WHITE, kColorBackground);
     snprintf(value, sizeof(value), "%.1f C", weather.temperature);
     tft.drawCentreString(value, 160, 66, 4);
-    tft.setTextColor(TFT_CYAN, TFT_BLACK);
+    tft.setTextColor(TFT_CYAN, kColorBackground);
     tft.drawCentreString(weatherDescription(weather.code), 160, 105, 2);
 
-    tft.setTextColor(TFT_WHITE, TFT_BLACK);
+    tft.setTextColor(TFT_WHITE, kColorBackground);
     snprintf(value, sizeof(value), "Feels %.1f C", weather.feelsLike);
     tft.drawString(value, 18, 139, 2);
     snprintf(value, sizeof(value), "Humidity %d%%", weather.humidity);
     tft.drawString(value, 170, 139, 2);
     snprintf(value, sizeof(value), "Wind %.1f km/h", weather.windSpeed);
     tft.drawString(value, 18, 170, 2);
-    tft.setTextColor(TFT_LIGHTGREY, TFT_BLACK);
+    tft.setTextColor(TFT_LIGHTGREY, kColorBackground);
     snprintf(value, sizeof(value), "Updated %s", weather.updatedAt);
     tft.drawRightString(value, 309, 178, 1);
   }
@@ -192,30 +194,30 @@ void drawWeatherPage() {
 }
 
 void drawSettingsValues() {
-  tft.fillRect(12, 45, 296, 133, TFT_BLACK);
-  tft.setTextColor(TFT_WHITE, TFT_BLACK);
-  tft.drawString("Ambient light", 20, 50, 2);
+  tft.fillRoundRect(12, 45, 296, 133, kColorSurface, 8);
+  tft.setTextColor(TFT_WHITE, kColorSurface);
+  tft.drawString("Ambient light sensor", 20, 50, 2);
   char lightText[40];
-  snprintf(lightText, sizeof(lightText), "Sensor: %d / 4095", ldrValue);
-  tft.setTextColor(TFT_CYAN, TFT_BLACK);
+  snprintf(lightText, sizeof(lightText), "Raw ADC: %d / 4095 (not lux)", ldrValue);
+  tft.setTextColor(TFT_CYAN, kColorSurface);
   tft.drawString(lightText, 20, 78, 2);
 
   char brightnessText[40];
   snprintf(brightnessText, sizeof(brightnessText), "Backlight: %d%%", screenBrightness * 100 / 255);
-  tft.setTextColor(TFT_WHITE, TFT_BLACK);
+  tft.setTextColor(TFT_WHITE, kColorSurface);
   tft.drawString(brightnessText, 20, 104, 2);
 
   tft.fillRoundRect(20, 133, 130, 37, autoDimming ? TFT_DARKGREEN : TFT_DARKGREY, 6);
   tft.setTextColor(TFT_WHITE, autoDimming ? TFT_DARKGREEN : TFT_DARKGREY);
-  tft.drawCentreString(autoDimming ? "AUTO: ON" : "AUTO: OFF", 85, 144, 2);
+  tft.drawCentreString(autoDimming ? "AUTO DIM: ON" : "AUTO DIM: OFF", 85, 144, 2);
 
   tft.fillRoundRect(166, 133, 134, 37, TFT_DARKCYAN, 6);
   tft.setTextColor(TFT_WHITE, TFT_DARKCYAN);
-  tft.drawCentreString("REFRESH WX", 233, 144, 2);
+  tft.drawCentreString("REFRESH WEATHER", 233, 144, 1);
 }
 
 void drawPage() {
-  tft.fillScreen(TFT_BLACK);
+  tft.fillScreen(kColorBackground);
   drawHeader();
 
   if (currentPage == Page::Home) {
