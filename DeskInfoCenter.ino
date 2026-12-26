@@ -405,6 +405,7 @@ void setup() {
   analogWrite(kBacklightPin, 255);
 
   tft.init();
+  tft.invertDisplay(true);
   tft.setRotation(1);
   tft.setTextWrap(false);
 
