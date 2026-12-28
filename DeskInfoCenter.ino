@@ -22,16 +22,23 @@ constexpr int kTouchCsPin = 33;
 constexpr int kScreenWidth = 320;
 constexpr int kScreenHeight = 240;
 constexpr int kNavTop = 202;
+constexpr int kNavWidths[] = {106, 107, 107};
 constexpr uint16_t kColorBackground = TFT_BLACK;
 constexpr uint16_t kColorSurface = 0x1082;
 constexpr uint16_t kColorHeader = 0x0841;
 constexpr uint32_t kWeatherRefreshMs = 60UL * 60UL * 1000UL;
+constexpr uint32_t kTouchDebounceMs = 250;
+constexpr uint32_t kLdrRefreshMs = 500;
+constexpr uint32_t kSettingsRefreshMs = 1000;
+constexpr uint32_t kClockRefreshMs = 1000;
 
 enum class Page : uint8_t {
   Home,
   Weather,
   Settings,
 };
+
+constexpr Page kNavigationPages[] = {Page::Home, Page::Weather, Page::Settings};
 
 struct Weather {
   bool valid = false;
@@ -62,6 +69,16 @@ uint32_t lastSettingsAt = 0;
 uint32_t lastWifiAttemptAt = 0;
 uint32_t lastWeatherAttemptAt = 0;
 
+bool intervalElapsed(uint32_t now, uint32_t& last, uint32_t interval) {
+  if (now - last < interval) return false;
+  last = now;
+  return true;
+}
+
+void drawTemperature(char* buffer, size_t bufferSize, float value) {
+  snprintf(buffer, bufferSize, "%.1f C", value);
+}
+
 bool wifiConfigured() {
   return WIFI_SSID[0] != '\0' && strcmp(WIFI_SSID, "YOUR_WIFI_NAME") != 0;
 }
@@ -88,21 +105,16 @@ void drawHeader() {
 }
 
 void drawNavigation() {
-  const uint16_t colors[] = {
-      static_cast<uint16_t>(currentPage == Page::Home ? TFT_CYAN : TFT_DARKGREY),
-      static_cast<uint16_t>(currentPage == Page::Weather ? TFT_CYAN : TFT_DARKGREY),
-      static_cast<uint16_t>(currentPage == Page::Settings ? TFT_CYAN : TFT_DARKGREY),
-  };
   const char* labels[] = {"HOME", "WEATHER", "SETUP"};
-  constexpr int widths[] = {106, 107, 107};
 
   int x = 0;
   tft.fillRect(0, kNavTop, kScreenWidth, kScreenHeight - kNavTop, kColorSurface);
   for (int i = 0; i < 3; ++i) {
-    tft.fillRect(x + 2, kNavTop + 3, widths[i] - 4, 32, colors[i]);
-    tft.setTextColor(colors[i] == TFT_CYAN ? TFT_BLACK : TFT_WHITE, colors[i]);
-    tft.drawCentreString(labels[i], x + widths[i] / 2, kNavTop + 12, 2);
-    x += widths[i];
+    const uint16_t color = currentPage == kNavigationPages[i] ? TFT_CYAN : TFT_DARKGREY;
+    tft.fillRect(x + 2, kNavTop + 3, kNavWidths[i] - 4, 32, color);
+    tft.setTextColor(color == TFT_CYAN ? TFT_BLACK : TFT_WHITE, color);
+    tft.drawCentreString(labels[i], x + kNavWidths[i] / 2, kNavTop + 12, 2);
+    x += kNavWidths[i];
   }
 }
 
@@ -141,7 +153,7 @@ void drawHomeWeather() {
   tft.setTextColor(TFT_CYAN, kColorSurface);
   if (weather.valid) {
     char temperature[20];
-    snprintf(temperature, sizeof(temperature), "%.1f C", weather.temperature);
+    drawTemperature(temperature, sizeof(temperature), weather.temperature);
     tft.drawString(temperature, 28, 145, 4);
     tft.setTextColor(TFT_WHITE, kColorSurface);
     tft.drawString(weatherDescription(weather.code), 175, 147, 2);
@@ -163,7 +175,6 @@ void drawWeatherPage() {
     tft.setTextColor(TFT_YELLOW, kColorBackground);
     tft.drawCentreString("Set latitude and longitude", 160, 92, 2);
     tft.drawCentreString("in wifi_config.h", 160, 117, 2);
-    drawNavigation();
     return;
   }
 
@@ -175,7 +186,7 @@ void drawWeatherPage() {
   } else {
     char value[32];
     tft.setTextColor(TFT_WHITE, kColorBackground);
-    snprintf(value, sizeof(value), "%.1f C", weather.temperature);
+    drawTemperature(value, sizeof(value), weather.temperature);
     tft.drawCentreString(value, 160, 66, 4);
     tft.setTextColor(TFT_CYAN, kColorBackground);
     tft.drawCentreString(weatherDescription(weather.code), 160, 105, 2);
@@ -191,7 +202,6 @@ void drawWeatherPage() {
     snprintf(value, sizeof(value), "Updated %s", weather.updatedAt);
     tft.drawRightString(value, 309, 178, 1);
   }
-  drawNavigation();
 }
 
 void drawSettingsValues() {
@@ -226,7 +236,6 @@ void drawPage() {
     drawHomeWeather();
   } else if (currentPage == Page::Weather) {
     drawWeatherPage();
-    return;
   } else {
     drawSettingsValues();
   }
@@ -334,8 +343,7 @@ void maintainWifi() {
 
 void updateLightSensor() {
   const uint32_t now = millis();
-  if (now - lastLdrAt < 500) return;
-  lastLdrAt = now;
+  if (!intervalElapsed(now, lastLdrAt, kLdrRefreshMs)) return;
   ldrValue = analogRead(kLdrPin);
 
   if (autoDimming) {
@@ -346,9 +354,9 @@ void updateLightSensor() {
     }
   }
 
-  if (currentPage == Page::Settings && now - lastSettingsAt >= 1000) {
+  if (currentPage == Page::Settings &&
+      intervalElapsed(now, lastSettingsAt, kSettingsRefreshMs)) {
     drawSettingsValues();
-    lastSettingsAt = now;
   }
 }
 
@@ -369,9 +377,8 @@ void handleTouch() {
   }
 
   const uint32_t now = millis();
-  if (touchWasDown || now - lastTouchAt < 250) return;
+  if (touchWasDown || !intervalElapsed(now, lastTouchAt, kTouchDebounceMs)) return;
   touchWasDown = true;
-  lastTouchAt = now;
 
   const TS_Point point = touch.getPoint();
   const int x = constrain(map(point.x, 200, 3800, 0, kScreenWidth - 1), 0, kScreenWidth - 1);
@@ -379,7 +386,14 @@ void handleTouch() {
   Serial.printf("Touch raw %d,%d -> screen %d,%d\n", point.x, point.y, x, y);
 
   if (y >= kNavTop) {
-    currentPage = x < 106 ? Page::Home : (x < 213 ? Page::Weather : Page::Settings);
+    int boundary = 0;
+    for (int i = 0; i < 3; ++i) {
+      boundary += kNavWidths[i];
+      if (x < boundary) {
+        currentPage = kNavigationPages[i];
+        break;
+      }
+    }
     drawPage();
     return;
   }
@@ -424,8 +438,7 @@ void loop() {
   handleTouch();
 
   const uint32_t now = millis();
-  if (currentPage == Page::Home && now - lastClockAt >= 1000) {
+  if (currentPage == Page::Home && intervalElapsed(now, lastClockAt, kClockRefreshMs)) {
     drawHomeClock();
-    lastClockAt = now;
   }
 }
