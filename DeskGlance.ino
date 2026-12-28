@@ -22,7 +22,7 @@ constexpr int kTouchCsPin = 33;
 constexpr int kScreenWidth = 320;
 constexpr int kScreenHeight = 240;
 constexpr int kNavTop = 202;
-constexpr int kNavWidths[] = {106, 107, 107};
+constexpr int kNavWidths[] = {80, 80, 80, 80};
 constexpr uint16_t kColorBackground = TFT_BLACK;
 constexpr uint16_t kColorSurface = 0x1082;
 constexpr uint16_t kColorHeader = 0x0841;
@@ -31,14 +31,18 @@ constexpr uint32_t kTouchDebounceMs = 250;
 constexpr uint32_t kLdrRefreshMs = 500;
 constexpr uint32_t kSettingsRefreshMs = 1000;
 constexpr uint32_t kClockRefreshMs = 1000;
+constexpr uint32_t kFocusRefreshMs = 1000;
+constexpr uint32_t kFocus25MinutesMs = 25UL * 60UL * 1000UL;
+constexpr uint32_t kFocus50MinutesMs = 50UL * 60UL * 1000UL;
 
 enum class Page : uint8_t {
   Home,
   Weather,
+  Focus,
   Settings,
 };
 
-constexpr Page kNavigationPages[] = {Page::Home, Page::Weather, Page::Settings};
+constexpr Page kNavigationPages[] = {Page::Home, Page::Weather, Page::Focus, Page::Settings};
 
 struct Weather {
   bool valid = false;
@@ -60,14 +64,19 @@ Page currentPage = Page::Home;
 bool autoDimming = true;
 bool wifiWasConnected = false;
 bool touchWasDown = false;
+bool focusActive = false;
+bool focusComplete = false;
 int ldrValue = 0;
 int screenBrightness = 255;
 uint32_t lastTouchAt = 0;
 uint32_t lastLdrAt = 0;
 uint32_t lastClockAt = 0;
 uint32_t lastSettingsAt = 0;
+uint32_t lastFocusDrawAt = 0;
 uint32_t lastWifiAttemptAt = 0;
 uint32_t lastWeatherAttemptAt = 0;
+uint32_t focusStartedAt = 0;
+uint32_t focusDurationMs = 0;
 
 bool intervalElapsed(uint32_t now, uint32_t& last, uint32_t interval) {
   if (now - last < interval) return false;
@@ -90,7 +99,7 @@ bool locationConfigured() {
 void drawHeader() {
   tft.fillRect(0, 0, kScreenWidth, 32, kColorHeader);
   tft.setTextColor(TFT_WHITE, kColorHeader);
-  tft.drawString("Desk Info", 8, 8, 2);
+  tft.drawString("DeskGlance", 8, 8, 2);
 
   char status[40];
   if (WiFi.status() == WL_CONNECTED) {
@@ -105,11 +114,11 @@ void drawHeader() {
 }
 
 void drawNavigation() {
-  const char* labels[] = {"HOME", "WEATHER", "SETUP"};
+  const char* labels[] = {"HOME", "WEATHER", "FOCUS", "SETUP"};
 
   int x = 0;
   tft.fillRect(0, kNavTop, kScreenWidth, kScreenHeight - kNavTop, kColorSurface);
-  for (int i = 0; i < 3; ++i) {
+  for (int i = 0; i < 4; ++i) {
     const uint16_t color = currentPage == kNavigationPages[i] ? TFT_CYAN : TFT_DARKGREY;
     tft.fillRect(x + 2, kNavTop + 3, kNavWidths[i] - 4, 32, color);
     tft.setTextColor(color == TFT_CYAN ? TFT_BLACK : TFT_WHITE, color);
@@ -227,6 +236,67 @@ void drawSettingsValues() {
   tft.drawCentreString("REFRESH WEATHER", 233, 144, 1);
 }
 
+void drawFocusPage() {
+  tft.fillRect(0, 32, kScreenWidth, kNavTop - 32, kColorBackground);
+  tft.setTextColor(TFT_CYAN, kColorBackground);
+  tft.drawCentreString("FOCUS TIMER", 160, 36, 2);
+
+  constexpr int centerX = 160;
+  constexpr int centerY = 103;
+  constexpr int outerRadius = 56;
+  constexpr int innerRadius = 48;
+  tft.drawSmoothArc(centerX, centerY, outerRadius, innerRadius, 0, 360,
+                    kColorSurface, kColorBackground);
+
+  uint32_t elapsedMs = 0;
+  if (focusActive) {
+    elapsedMs = millis() - focusStartedAt;
+    if (elapsedMs > focusDurationMs) elapsedMs = focusDurationMs;
+  } else if (focusComplete) {
+    elapsedMs = focusDurationMs;
+  }
+
+  if (focusDurationMs > 0) {
+    const uint32_t progressDegrees = elapsedMs * 360UL / focusDurationMs;
+    if (progressDegrees >= 360) {
+      tft.drawSmoothArc(centerX, centerY, outerRadius, innerRadius, 0, 360,
+                        TFT_CYAN, kColorSurface);
+    } else if (progressDegrees > 0) {
+      const uint32_t endAngle = (180UL + progressDegrees) % 360UL;
+      tft.drawSmoothArc(centerX, centerY, outerRadius, innerRadius, 180, endAngle,
+                        TFT_CYAN, kColorSurface, true);
+    }
+  }
+
+  char timeText[8] = "--:--";
+  if (focusDurationMs > 0) {
+    const uint32_t remainingMs = focusDurationMs - elapsedMs;
+    const uint32_t remainingSeconds = (remainingMs + 999UL) / 1000UL;
+    snprintf(timeText, sizeof(timeText), "%02lu:%02lu",
+             static_cast<unsigned long>(remainingSeconds / 60UL),
+             static_cast<unsigned long>(remainingSeconds % 60UL));
+  }
+  tft.setTextColor(TFT_WHITE, kColorBackground);
+  tft.drawCentreString(timeText, centerX, 85, 4);
+
+  tft.setTextColor(focusComplete ? TFT_GREEN : TFT_LIGHTGREY, kColorBackground);
+  tft.drawCentreString(focusComplete ? "COMPLETE" : (focusActive ? "REMAINING" : "TAP TO START"),
+                       centerX, 120, 1);
+
+  const uint16_t button25Color = focusActive && focusDurationMs == kFocus25MinutesMs
+                                     ? TFT_DARKGREEN
+                                     : TFT_DARKCYAN;
+  const uint16_t button50Color = focusActive && focusDurationMs == kFocus50MinutesMs
+                                     ? TFT_DARKGREEN
+                                     : TFT_DARKCYAN;
+  tft.fillRoundRect(20, 164, 132, 32, button25Color, 6);
+  tft.setTextColor(TFT_WHITE, button25Color);
+  tft.drawCentreString("25 MIN", 86, 172, 2);
+  tft.fillRoundRect(168, 164, 132, 32, button50Color, 6);
+  tft.setTextColor(TFT_WHITE, button50Color);
+  tft.drawCentreString("50 MIN", 234, 172, 2);
+}
+
 void drawPage() {
   tft.fillScreen(kColorBackground);
   drawHeader();
@@ -236,10 +306,28 @@ void drawPage() {
     drawHomeWeather();
   } else if (currentPage == Page::Weather) {
     drawWeatherPage();
+  } else if (currentPage == Page::Focus) {
+    drawFocusPage();
   } else {
     drawSettingsValues();
   }
   drawNavigation();
+}
+
+void updateFocusTimer() {
+  if (!focusActive) return;
+
+  const uint32_t now = millis();
+  if (now - focusStartedAt >= focusDurationMs) {
+    focusActive = false;
+    focusComplete = true;
+    if (currentPage == Page::Focus) drawFocusPage();
+    return;
+  }
+
+  if (currentPage == Page::Focus && intervalElapsed(now, lastFocusDrawAt, kFocusRefreshMs)) {
+    drawFocusPage();
+  }
 }
 
 bool fetchWeather() {
@@ -387,7 +475,7 @@ void handleTouch() {
 
   if (y >= kNavTop) {
     int boundary = 0;
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < 4; ++i) {
       boundary += kNavWidths[i];
       if (x < boundary) {
         currentPage = kNavigationPages[i];
@@ -395,6 +483,16 @@ void handleTouch() {
       }
     }
     drawPage();
+    return;
+  }
+
+  if (currentPage == Page::Focus && y >= 164 && y < kNavTop) {
+    focusDurationMs = x < kScreenWidth / 2 ? kFocus25MinutesMs : kFocus50MinutesMs;
+    focusStartedAt = now;
+    lastFocusDrawAt = now;
+    focusActive = true;
+    focusComplete = false;
+    drawFocusPage();
     return;
   }
 
@@ -436,6 +534,7 @@ void loop() {
   updateLightSensor();
   updateWeather();
   handleTouch();
+  updateFocusTimer();
 
   const uint32_t now = millis();
   if (currentPage == Page::Home && intervalElapsed(now, lastClockAt, kClockRefreshMs)) {
