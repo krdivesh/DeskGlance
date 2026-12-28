@@ -14,6 +14,7 @@ namespace {
 
 constexpr int kLdrPin = 34;
 constexpr int kBacklightPin = 21;
+constexpr int kSpeakerPin = 26;
 constexpr int kTouchIrqPin = 36;
 constexpr int kTouchMosiPin = 32;
 constexpr int kTouchMisoPin = 39;
@@ -32,8 +33,17 @@ constexpr uint32_t kLdrRefreshMs = 500;
 constexpr uint32_t kSettingsRefreshMs = 1000;
 constexpr uint32_t kClockRefreshMs = 1000;
 constexpr uint32_t kFocusRefreshMs = 1000;
-constexpr uint32_t kFocus25MinutesMs = 25UL * 60UL * 1000UL;
-constexpr uint32_t kFocus50MinutesMs = 50UL * 60UL * 1000UL;
+constexpr uint32_t kFocusAlertDurationMs = 5000;
+constexpr uint32_t kFocusChimeStepMs = 250;
+constexpr uint32_t kFocusPresetDurationsMs[] = {
+    5UL * 60UL * 1000UL,
+    15UL * 60UL * 1000UL,
+    30UL * 60UL * 1000UL,
+    60UL * 60UL * 1000UL,
+};
+constexpr const char* kFocusPresetLabels[] = {"5 MIN", "15 MIN", "30 MIN", "1 HOUR"};
+constexpr uint16_t kFocusChimeNotes[] = {784, 988, 1175, 988};
+constexpr int kFocusPresetCount = 4;
 
 enum class Page : uint8_t {
   Home,
@@ -66,8 +76,10 @@ bool wifiWasConnected = false;
 bool touchWasDown = false;
 bool focusActive = false;
 bool focusComplete = false;
+bool focusAlertPlaying = false;
 int ldrValue = 0;
 int screenBrightness = 255;
+uint8_t focusAlertNote = 0;
 uint32_t lastTouchAt = 0;
 uint32_t lastLdrAt = 0;
 uint32_t lastClockAt = 0;
@@ -77,6 +89,7 @@ uint32_t lastWifiAttemptAt = 0;
 uint32_t lastWeatherAttemptAt = 0;
 uint32_t focusStartedAt = 0;
 uint32_t focusDurationMs = 0;
+uint32_t focusAlertStartedAt = 0;
 
 bool intervalElapsed(uint32_t now, uint32_t& last, uint32_t interval) {
   if (now - last < interval) return false;
@@ -94,6 +107,10 @@ bool wifiConfigured() {
 
 bool locationConfigured() {
   return WEATHER_LATITUDE != 0.0 || WEATHER_LONGITUDE != 0.0;
+}
+
+const char* weatherLocationLabel() {
+  return strcmp(WEATHER_LOCATION, "Set your location") == 0 ? "LOCAL WEATHER" : WEATHER_LOCATION;
 }
 
 void drawHeader() {
@@ -167,7 +184,7 @@ void drawHomeWeather() {
     tft.setTextColor(TFT_WHITE, kColorSurface);
     tft.drawString(weatherDescription(weather.code), 175, 147, 2);
     tft.setTextColor(TFT_LIGHTGREY, kColorSurface);
-    tft.drawString(WEATHER_LOCATION, 175, 170, 1);
+    tft.drawString(weatherLocationLabel(), 175, 170, 1);
   } else if (!locationConfigured()) {
     tft.drawCentreString("Set location in wifi_config.h", 160, 151, 2);
   } else {
@@ -178,7 +195,7 @@ void drawHomeWeather() {
 void drawWeatherPage() {
   tft.fillRect(0, 32, kScreenWidth, kNavTop - 32, kColorBackground);
   tft.setTextColor(TFT_CYAN, kColorBackground);
-  tft.drawCentreString(WEATHER_LOCATION, 160, 40, 2);
+  tft.drawCentreString(weatherLocationLabel(), 160, 40, 2);
 
   if (!locationConfigured()) {
     tft.setTextColor(TFT_YELLOW, kColorBackground);
@@ -242,9 +259,9 @@ void drawFocusPage() {
   tft.drawCentreString("FOCUS TIMER", 160, 36, 2);
 
   constexpr int centerX = 160;
-  constexpr int centerY = 103;
-  constexpr int outerRadius = 56;
-  constexpr int innerRadius = 48;
+  constexpr int centerY = 98;
+  constexpr int outerRadius = 54;
+  constexpr int innerRadius = 46;
   tft.drawSmoothArc(centerX, centerY, outerRadius, innerRadius, 0, 360,
                     kColorSurface, kColorBackground);
 
@@ -277,24 +294,22 @@ void drawFocusPage() {
              static_cast<unsigned long>(remainingSeconds % 60UL));
   }
   tft.setTextColor(TFT_WHITE, kColorBackground);
-  tft.drawCentreString(timeText, centerX, 85, 4);
+  tft.drawCentreString(timeText, centerX, 80, 4);
 
   tft.setTextColor(focusComplete ? TFT_GREEN : TFT_LIGHTGREY, kColorBackground);
   tft.drawCentreString(focusComplete ? "COMPLETE" : (focusActive ? "REMAINING" : "TAP TO START"),
-                       centerX, 120, 1);
+                       centerX, 116, 1);
 
-  const uint16_t button25Color = focusActive && focusDurationMs == kFocus25MinutesMs
-                                     ? TFT_DARKGREEN
-                                     : TFT_DARKCYAN;
-  const uint16_t button50Color = focusActive && focusDurationMs == kFocus50MinutesMs
-                                     ? TFT_DARKGREEN
-                                     : TFT_DARKCYAN;
-  tft.fillRoundRect(20, 164, 132, 32, button25Color, 6);
-  tft.setTextColor(TFT_WHITE, button25Color);
-  tft.drawCentreString("25 MIN", 86, 172, 2);
-  tft.fillRoundRect(168, 164, 132, 32, button50Color, 6);
-  tft.setTextColor(TFT_WHITE, button50Color);
-  tft.drawCentreString("50 MIN", 234, 172, 2);
+  for (int i = 0; i < kFocusPresetCount; ++i) {
+    const int buttonX = 4 + i * 78;
+    const uint16_t buttonColor =
+        (focusActive || focusComplete) && focusDurationMs == kFocusPresetDurationsMs[i]
+            ? TFT_DARKGREEN
+            : TFT_DARKCYAN;
+    tft.fillRoundRect(buttonX, 164, 72, 32, buttonColor, 6);
+    tft.setTextColor(TFT_WHITE, buttonColor);
+    tft.drawCentreString(kFocusPresetLabels[i], buttonX + 36, 172, 2);
+  }
 }
 
 void drawPage() {
@@ -321,6 +336,10 @@ void updateFocusTimer() {
   if (now - focusStartedAt >= focusDurationMs) {
     focusActive = false;
     focusComplete = true;
+    focusAlertPlaying = true;
+    focusAlertStartedAt = now;
+    focusAlertNote = 0;
+    tone(kSpeakerPin, kFocusChimeNotes[focusAlertNote], kFocusAlertDurationMs);
     if (currentPage == Page::Focus) drawFocusPage();
     return;
   }
@@ -328,6 +347,25 @@ void updateFocusTimer() {
   if (currentPage == Page::Focus && intervalElapsed(now, lastFocusDrawAt, kFocusRefreshMs)) {
     drawFocusPage();
   }
+}
+
+void updateFocusAlert() {
+  if (!focusAlertPlaying) return;
+
+  const uint32_t now = millis();
+  const uint32_t elapsedMs = now - focusAlertStartedAt;
+  if (elapsedMs >= kFocusAlertDurationMs) {
+    noTone(kSpeakerPin);
+    focusAlertPlaying = false;
+    return;
+  }
+
+  const uint8_t noteIndex =
+      static_cast<uint8_t>((elapsedMs / kFocusChimeStepMs) % kFocusPresetCount);
+  if (noteIndex == focusAlertNote) return;
+
+  focusAlertNote = noteIndex;
+  tone(kSpeakerPin, kFocusChimeNotes[focusAlertNote], kFocusAlertDurationMs - elapsedMs);
 }
 
 bool fetchWeather() {
@@ -487,7 +525,12 @@ void handleTouch() {
   }
 
   if (currentPage == Page::Focus && y >= 164 && y < kNavTop) {
-    focusDurationMs = x < kScreenWidth / 2 ? kFocus25MinutesMs : kFocus50MinutesMs;
+    const int presetIndex = min(x / 80, kFocusPresetCount - 1);
+    if (focusAlertPlaying) {
+      noTone(kSpeakerPin);
+      focusAlertPlaying = false;
+    }
+    focusDurationMs = kFocusPresetDurationsMs[presetIndex];
     focusStartedAt = now;
     lastFocusDrawAt = now;
     focusActive = true;
@@ -513,6 +556,7 @@ void setup() {
   Serial.begin(115200);
   pinMode(kLdrPin, INPUT);
   pinMode(kBacklightPin, OUTPUT);
+  pinMode(kSpeakerPin, OUTPUT);
   analogSetAttenuation(ADC_11db);
   analogWrite(kBacklightPin, 255);
 
@@ -535,6 +579,7 @@ void loop() {
   updateWeather();
   handleTouch();
   updateFocusTimer();
+  updateFocusAlert();
 
   const uint32_t now = millis();
   if (currentPage == Page::Home && intervalElapsed(now, lastClockAt, kClockRefreshMs)) {
